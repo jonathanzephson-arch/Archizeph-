@@ -8,10 +8,11 @@ import 'package:flutter/foundation.dart';
 import '../core/editing.dart';
 import '../core/geometry.dart';
 import '../core/model.dart';
+import '../core/rooms.dart';
 import '../core/snapping.dart';
 import '../data/project_store.dart';
 
-enum Tool { select, wall, measure }
+enum Tool { select, wall, door, window, measure }
 
 enum SaveState { saved, pending, failed }
 
@@ -23,6 +24,9 @@ class EditorController extends ChangeNotifier {
 
   Tool tool = Tool.wall;
   int? selectedId;
+  int? openingId;
+  RoomLabel? roomLabel;
+  Vec2? roomPoint;
   Vec2? anchor;
   Vec2? cursor;
   SnapKind snapKind = SnapKind.none;
@@ -44,6 +48,34 @@ class EditorController extends ChangeNotifier {
 
   Level get level => project.levels.first;
   Wall? get selected => selectedId == null ? null : level.wallById(selectedId!);
+  Opening? get opening {
+    final w = selected;
+    if (w == null) return null;
+    for (final o in w.openings) {
+      if (o.id == openingId) return o;
+    }
+    return null;
+  }
+
+  List<Room> get rooms => findRooms(level);
+
+  /// Pièce sélectionnée, ou null.
+  Room? get room {
+    final p = roomPoint;
+    if (p == null) return null;
+    for (final r in rooms) {
+      if (r.contains(p)) return r;
+    }
+    return null;
+  }
+
+  void clearSelection() {
+    selectedId = null;
+    openingId = null;
+    roomPoint = null;
+    roomLabel = null;
+  }
+
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
   bool get dragging => _dragStart != null;
@@ -92,8 +124,19 @@ class EditorController extends ChangeNotifier {
   /// Applique une modification annulable.
   bool apply(bool Function() change) {
     final before = _snapshot();
-    if (!change()) return false;
+    if (!change()) {
+      _restore(before);
+      notifyListeners();
+      return false;
+    }
+    final openings = openingCount(level);
     normalize(project, level);
+    if (openingCount(level) < openings) {
+      _restore(before);
+      message = 'Impossible : une porte ou une fenêtre serait perdue.';
+      notifyListeners();
+      return false;
+    }
     _remember(before);
     if (selected == null) selectedId = null;
     message = '';
@@ -106,6 +149,7 @@ class EditorController extends ChangeNotifier {
     _redo.add(_snapshot());
     _restore(_undo.removeLast());
     anchor = null;
+    clearSelection();
     _changed();
   }
 
@@ -114,6 +158,7 @@ class EditorController extends ChangeNotifier {
     _undo.add(_snapshot());
     _restore(_redo.removeLast());
     anchor = null;
+    clearSelection();
     _changed();
   }
 
@@ -123,7 +168,7 @@ class EditorController extends ChangeNotifier {
     cursor = null;
     measureFrom = null;
     measureTo = null;
-    selectedId = null;
+    clearSelection();
     message = '';
     notifyListeners();
   }
@@ -205,16 +250,70 @@ class EditorController extends ChangeNotifier {
     return best;
   }
 
+  Opening? _openingAt(Wall w, Vec2 p) {
+    final along = projectOnSegment(p, w.start, w.end) * w.length;
+    for (final o in w.openings) {
+      if ((o.offset - along).abs() <= o.width / 2) return o;
+    }
+    return null;
+  }
+
   void selectAt(Vec2 p, double tolerance) {
-    selectedId = hitWall(p, tolerance)?.id;
+    clearSelection();
+    message = '';
+    final w = hitWall(p, tolerance);
+    if (w != null) {
+      selectedId = w.id;
+      openingId = _openingAt(w, p)?.id;
+    } else {
+      for (final r in rooms) {
+        if (r.contains(p)) {
+          roomPoint = p;
+          roomLabel = r.label;
+        }
+      }
+    }
     notifyListeners();
+  }
+
+  /// Pose une porte ou une fenêtre sur le mur touché.
+  void placeOpening(Vec2 p, double tolerance) {
+    final w = hitWall(p, tolerance);
+    if (w == null) {
+      message = 'Touchez un mur.';
+      notifyListeners();
+      return;
+    }
+    final type = tool == Tool.door ? OpeningType.door : OpeningType.window;
+    final at = projectOnSegment(p, w.start, w.end) * w.length;
+    if (!apply(() => addOpening(project, level.wallById(w.id)!, type, at) != null)) {
+      message = 'Pas assez de place sur ce mur.';
+      notifyListeners();
+    }
+  }
+
+  void renameRoom(String name) {
+    final r = room;
+    if (r == null) return;
+    final point = roomPoint!;
+    apply(() {
+      level.labels.removeWhere((l) => r.contains(l.point));
+      if (name.isNotEmpty) level.labels.add(RoomLabel(point: point, name: name));
+      return true;
+    });
   }
 
   /// Commence le déplacement d'une extrémité ou du mur sélectionné.
   bool beginDrag(Vec2 p, double tolerance) {
     final w = selected;
     if (w == null) return false;
-    if (w.start.distanceTo(p) <= tolerance) {
+    final o = opening;
+    if (o != null) {
+      if (closestOnSegment(p, w.start, w.end).distanceTo(p) > tolerance + w.thickness / 2) {
+        return false;
+      }
+      _dragNode = null;
+    } else if (w.start.distanceTo(p) <= tolerance) {
       _dragNode = w.start;
     } else if (w.end.distanceTo(p) <= tolerance) {
       _dragNode = w.end;
@@ -236,7 +335,13 @@ class EditorController extends ChangeNotifier {
     final w = selected;
     if (w == null) return;
     final node = _dragNode;
-    if (node != null) {
+    final o = opening;
+    if (o != null) {
+      var at = projectOnSegment(p, w.start, w.end) * w.length;
+      if (snapSettings.grid) at = (at / 0.05).round() * 0.05;
+      at = math.max(o.width / 2, math.min(w.length - o.width / 2, at));
+      if (openingFits(w, at, o.width, ignore: o.id)) o.offset = at;
+    } else if (node != null) {
       final ignore = {w.id, for (final n in neighbours(level, w)) n.id};
       moveNodes(level, {node: snap(p, tolerance, ignore: ignore).point});
     } else {
@@ -259,7 +364,14 @@ class EditorController extends ChangeNotifier {
       notifyListeners();
       return;
     }
+    final openings = openingCount(level);
     normalize(project, level);
+    if (openingCount(level) < openings) {
+      _restore(before);
+      message = 'Impossible : une porte ou une fenêtre serait perdue.';
+      notifyListeners();
+      return;
+    }
     if (selected == null) selectedId = null;
     if (_snapshot() != before) {
       _remember(before);

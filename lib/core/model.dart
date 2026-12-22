@@ -3,7 +3,80 @@ import 'dart:math' as math;
 
 import 'geometry.dart';
 
-const int kSchemaVersion = 1;
+const int kSchemaVersion = 2;
+
+enum OpeningType { door, window }
+
+/// Porte ou fenêtre, repérée par la distance de son centre au début du mur.
+class Opening {
+  Opening({
+    required this.id,
+    required this.type,
+    required this.offset,
+    required this.width,
+    required this.height,
+    this.sill = 0,
+    this.hingeAtEnd = false,
+    this.swingOtherSide = false,
+  });
+
+  final int id;
+  final OpeningType type;
+  double offset;
+  double width;
+  double height;
+  double sill;
+  bool hingeAtEnd;
+  bool swingOtherSide;
+
+  Opening copy({int? id, double? offset}) => Opening(
+        id: id ?? this.id,
+        type: type,
+        offset: offset ?? this.offset,
+        width: width,
+        height: height,
+        sill: sill,
+        hingeAtEnd: hingeAtEnd,
+        swingOtherSide: swingOtherSide,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'type': type.name,
+        'offset': offset,
+        'width': width,
+        'height': height,
+        'sill': sill,
+        'hingeAtEnd': hingeAtEnd,
+        'swingOtherSide': swingOtherSide,
+      };
+
+  factory Opening.fromJson(Map<String, dynamic> j) => Opening(
+        id: (j['id'] as num).toInt(),
+        type: OpeningType.values.byName(j['type'] as String),
+        offset: (j['offset'] as num).toDouble(),
+        width: _positive(j['width'], 'width'),
+        height: _positive(j['height'], 'height'),
+        sill: (j['sill'] as num).toDouble(),
+        hingeAtEnd: j['hingeAtEnd'] as bool? ?? false,
+        swingOtherSide: j['swingOtherSide'] as bool? ?? false,
+      );
+}
+
+/// Nom donné à la pièce qui contient ce point.
+class RoomLabel {
+  RoomLabel({required this.point, required this.name});
+  Vec2 point;
+  String name;
+
+  Map<String, dynamic> toJson() => {
+        'point': [point.x, point.y],
+        'name': name,
+      };
+
+  factory RoomLabel.fromJson(Map<String, dynamic> j) =>
+      RoomLabel(point: _vec(j['point']), name: j['name'] as String);
+}
 
 class Wall {
   Wall({
@@ -14,7 +87,10 @@ class Wall {
     this.height = 2.8,
     this.material = 'peinture',
     this.structural = true,
-  });
+    List<Opening>? openings,
+  }) : openings = openings ?? <Opening>[];
+
+  final List<Opening> openings;
 
   final int id;
   Vec2 start;
@@ -41,6 +117,7 @@ class Wall {
         height: height,
         material: material,
         structural: structural,
+        openings: [for (final o in openings) o.copy()],
       );
 
   Map<String, dynamic> toJson() => {
@@ -51,6 +128,7 @@ class Wall {
         'height': height,
         'material': material,
         'structural': structural,
+        'openings': [for (final o in openings) o.toJson()],
       };
 
   factory Wall.fromJson(Map<String, dynamic> j) => Wall(
@@ -61,6 +139,10 @@ class Wall {
         height: _positive(j['height'], 'height'),
         material: j['material'] as String? ?? 'peinture',
         structural: j['structural'] as bool? ?? true,
+        openings: [
+          for (final o in (j['openings'] as List?) ?? const [])
+            Opening.fromJson(o as Map<String, dynamic>)
+        ],
       );
 }
 
@@ -81,8 +163,16 @@ double _positive(dynamic v, String name) {
 }
 
 class Level {
-  Level({required this.name, this.elevation = 0, this.height = 2.8, List<Wall>? walls})
-      : walls = walls ?? <Wall>[];
+  Level({
+    required this.name,
+    this.elevation = 0,
+    this.height = 2.8,
+    List<Wall>? walls,
+    List<RoomLabel>? labels,
+  })  : walls = walls ?? <Wall>[],
+        labels = labels ?? <RoomLabel>[];
+
+  final List<RoomLabel> labels;
 
   String name;
   double elevation;
@@ -101,6 +191,7 @@ class Level {
         'elevation': elevation,
         'height': height,
         'walls': [for (final w in walls) w.toJson()],
+        'labels': [for (final l in labels) l.toJson()],
       };
 
   factory Level.fromJson(Map<String, dynamic> j) => Level(
@@ -110,6 +201,10 @@ class Level {
         walls: [
           for (final w in j['walls'] as List)
             Wall.fromJson(w as Map<String, dynamic>)
+        ],
+        labels: [
+          for (final l in (j['labels'] as List?) ?? const [])
+            RoomLabel.fromJson(l as Map<String, dynamic>)
         ],
       );
 }

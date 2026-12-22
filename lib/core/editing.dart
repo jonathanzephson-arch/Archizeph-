@@ -53,7 +53,9 @@ void normalize(Project p, Level level) {
     final points = [for (final t in cuts) w.start + (w.end - w.start) * t, w.end];
     for (final to in points) {
       if (from.distanceTo(to) < kMinWall) continue;
-      result.add(w.copyWith(id: first ? w.id : p.takeId(), start: from, end: to));
+      final piece = w.copyWith(id: first ? w.id : p.takeId(), start: from, end: to);
+      _keepOpenings(w, piece);
+      result.add(piece);
       first = false;
       from = to;
     }
@@ -107,6 +109,9 @@ void deleteWall(Level level, int id) => level.walls.removeWhere((w) => w.id == i
 
 Wall duplicateWall(Project p, Level level, Wall w, {Vec2 offset = const Vec2(0.5, 0.5)}) {
   final copy = w.copyWith(id: p.takeId(), start: w.start + offset, end: w.end + offset);
+  for (var i = 0; i < copy.openings.length; i++) {
+    copy.openings[i] = copy.openings[i].copy(id: p.takeId());
+  }
   level.walls.add(copy);
   return copy;
 }
@@ -119,3 +124,56 @@ List<Wall> neighbours(Level level, Wall w) => [
                 q.closeTo(w.start, _joinTolerance) || q.closeTo(w.end, _joinTolerance)))
           v
     ];
+
+/// Garde sur [piece] les ouvertures de [source] dont le centre s'y trouve,
+/// en les replaçant à l'intérieur du morceau. Trop larges : retirées.
+void _keepOpenings(Wall source, Wall piece) {
+  final base = source.start.distanceTo(piece.start);
+  final kept = <Opening>[];
+  for (final o in source.openings) {
+    final local = o.offset - base;
+    final isFirst = base < kMinWall;
+    final isLast = base + piece.length > source.length - kMinWall;
+    if (local < 0 && !isFirst) continue;
+    if (local >= piece.length && !isLast) continue;
+    if (o.width > piece.length + _joinTolerance) continue;
+    final offset = math.max(o.width / 2, math.min(piece.length - o.width / 2, local));
+    if (kept.any((k) => (k.offset - offset).abs() < (k.width + o.width) / 2 - _joinTolerance)) {
+      continue;
+    }
+    kept.add(o.copy(offset: offset));
+  }
+  piece.openings
+    ..clear()
+    ..addAll(kept);
+}
+
+int openingCount(Level level) =>
+    level.walls.fold(0, (total, w) => total + w.openings.length);
+
+/// Vrai si une ouverture de cette largeur tient à cet endroit du mur.
+bool openingFits(Wall w, double offset, double width, {int? ignore}) {
+  if (offset - width / 2 < -_joinTolerance) return false;
+  if (offset + width / 2 > w.length + _joinTolerance) return false;
+  return !w.openings.any((o) =>
+      o.id != ignore && (o.offset - offset).abs() < (o.width + width) / 2 - _joinTolerance);
+}
+
+/// Insère une porte ou une fenêtre au plus près de [offset].
+Opening? addOpening(Project p, Wall w, OpeningType type, double offset) {
+  final door = type == OpeningType.door;
+  final width = door ? 0.9 : 1.2;
+  if (w.length < width) return null;
+  final at = math.max(width / 2, math.min(w.length - width / 2, offset));
+  if (!openingFits(w, at, width)) return null;
+  final o = Opening(
+    id: p.takeId(),
+    type: type,
+    offset: at,
+    width: width,
+    height: door ? 2.1 : 1.2,
+    sill: door ? 0 : 0.9,
+  );
+  w.openings.add(o);
+  return o;
+}

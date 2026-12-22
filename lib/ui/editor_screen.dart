@@ -7,6 +7,7 @@ import '../data/project_store.dart';
 import '../core/model.dart';
 import '../state/editor_controller.dart';
 import 'dialogs.dart';
+import 'opening_panel.dart';
 import 'plan_painter.dart';
 import 'property_panel.dart';
 
@@ -57,6 +58,8 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
     final p = view.toWorld(position);
     if (c.tool == Tool.select) {
       c.selectAt(p, _tolerance);
+    } else if (c.tool == Tool.door || c.tool == Tool.window) {
+      c.placeOpening(p, _tolerance);
     } else {
       c.place(c.snap(p, _tolerance, from: c.anchor ?? c.measureFrom).point);
     }
@@ -148,6 +151,8 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
       builder: (context, _) {
         final s = c.snapSettings;
         final wall = c.selected;
+        final opening = c.opening;
+        final room = c.room;
         return Scaffold(
           appBar: AppBar(
             title: Text(c.project.name, overflow: TextOverflow.ellipsis),
@@ -183,13 +188,17 @@ class _EditorScreenState extends State<EditorScreen> with WidgetsBindingObserver
                   ),
                 ),
                 if (c.message.isNotEmpty) Text(c.message),
-                if (wall != null) PropertyPanel(c: c, wall: wall),
+                if (wall != null && opening == null) PropertyPanel(c: c, wall: wall),
+                if (wall != null && opening != null) OpeningPanel(c: c, wall: wall, opening: opening),
+                if (room != null) RoomPanel(c: c, room: room),
                 SingleChildScrollView(
                   scrollDirection: Axis.horizontal,
                   padding: const EdgeInsets.symmetric(horizontal: 12),
                   child: Row(children: [
                     _toolButton(Tool.select, Icons.near_me_outlined, 'Sélection'),
                     _toolButton(Tool.wall, Icons.polyline_outlined, 'Mur'),
+                    _toolButton(Tool.door, Icons.door_front_door_outlined, 'Porte'),
+                    _toolButton(Tool.window, Icons.window_outlined, 'Fenêtre'),
                     _toolButton(Tool.measure, Icons.straighten, 'Mesure'),
                     if (c.tool == Tool.wall) ...[
                       ActionChip(label: const Text('Saisir'), onPressed: _enterNumbers),

@@ -16,7 +16,16 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze --no-fatal-infos --no-fatal-warnings
       - run: flutter test
-      - run: flutter build apk --release
+      # La même signature à chaque fois permet de mettre à jour sans désinstaller.
+      - uses: actions/cache@v4
+        with:
+          path: ~/.android/debug.keystore
+          key: signature-essai-v1
+      - name: Créer la signature d'essai si absente
+        run: |
+          mkdir -p ~/.android
+          test -f ~/.android/debug.keystore || keytool -genkeypair -keystore ~/.android/debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+      - run: flutter build apk --release --build-number=${{ github.run_number }}
       - uses: actions/upload-artifact@v4
         with:
           name: archizeph-apk

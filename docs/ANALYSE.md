@@ -43,7 +43,7 @@ Projet > Niveaux > Murs (début, fin, épaisseur, hauteur, matériau, porteur). 
 
 ## 7. Jalons
 1. Éditeur 2D : grille, murs, cotes, sélection, déplacement, sauvegarde. Écrit, à valider par compilation et essai.
-2. Pièces automatiques, portes et fenêtres, niveaux.
+2. Pièces automatiques, portes et fenêtres (écrit), niveaux (à faire).
 3. Prototype 3D et choix du moteur ; murs, sols, ouvertures.
 4. Escaliers et toitures.
 5. Matériaux et bibliothèque d'objets.
@@ -53,4 +53,4 @@ Projet > Niveaux > Murs (début, fin, épaisseur, hauteur, matériau, porteur). 
 Un jalon est validé quand les tests passent et que vous l'avez essayé sur votre téléphone.
 
 ## Limites du jalon 1
-Un seul niveau dans l'interface, pas de portes ni de pièces, pas de 3D, pas d'export. Le pas de la grille n'est pas annulable.
+Un seul niveau dans l'interface, pas de 3D, pas d'export. Le pas de la grille n'est pas annulable.

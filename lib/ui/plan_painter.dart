@@ -6,6 +6,7 @@ import 'package:flutter/material.dart';
 import '../core/geometry.dart';
 import '../core/joints.dart';
 import '../core/model.dart';
+import '../core/rooms.dart';
 import '../core/snapping.dart';
 import '../state/editor_controller.dart';
 
@@ -41,7 +42,11 @@ class PlanPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.drawRect(Offset.zero & size, Paint()..color = const Color(0xFF10181D));
     _grid(canvas, size);
+    final rooms = c.rooms;
+    _rooms(canvas, rooms);
     _walls(canvas);
+    _openings(canvas);
+    _roomNames(canvas, rooms);
     _overlay(canvas);
     _rulers(canvas, size);
   }
@@ -66,12 +71,67 @@ class PlanPainter extends CustomPainter {
     }
   }
 
+  void _rooms(Canvas canvas, List<Room> rooms) {
+    final selected = c.roomPoint;
+    for (final r in rooms) {
+      final path = Path()..addPolygon([for (final q in r.outline) view.toScreen(q)], true);
+      final active = selected != null && r.contains(selected);
+      canvas.drawPath(path, Paint()..color = active ? const Color(0x554CC3DF) : const Color(0x22A8C7D8));
+    }
+  }
+
+  void _roomNames(Canvas canvas, List<Room> rooms) {
+    for (var i = 0; i < rooms.length; i++) {
+      final r = rooms[i];
+      final at = view.toScreen(r.label?.point ?? r.center);
+      final area = '${r.area.toStringAsFixed(2).replaceAll('.', ',')} m²';
+      _text(canvas, r.label?.name ?? 'Pièce ${i + 1}', at - const Offset(0, 8), _wall);
+      _text(canvas, area, at + const Offset(0, 8), _muted);
+    }
+  }
+
+  void _openings(Canvas canvas) {
+    for (final w in c.level.walls) {
+      final u = (w.end - w.start).normalized;
+      final n = u.normal;
+      for (final o in w.openings) {
+        final a = w.start + u * (o.offset - o.width / 2);
+        final b = w.start + u * (o.offset + o.width / 2);
+        final half = n * (w.thickness / 2);
+        Offset s(Vec2 v) => view.toScreen(v);
+        final gap = Path()..addPolygon([s(a + half), s(b + half), s(b - half), s(a - half)], true);
+        canvas.drawPath(gap, Paint()..color = const Color(0xFF10181D));
+        final line = Paint()
+          ..color = o.id == c.openingId ? Colors.amber : _accent
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = o.id == c.openingId ? 3 : 1.5;
+        canvas.drawLine(s(a + half), s(a - half), line);
+        canvas.drawLine(s(b + half), s(b - half), line);
+        if (o.type == OpeningType.window) {
+          canvas.drawLine(s(a + half), s(b + half), line);
+          canvas.drawLine(s(a), s(b), line);
+          canvas.drawLine(s(a - half), s(b - half), line);
+        } else {
+          final side = o.swingOtherSide ? n * -1 : n;
+          final hinge = o.hingeAtEnd ? b : a;
+          final closed = o.hingeAtEnd ? u * -1 : u;
+          canvas.drawLine(s(hinge), s(hinge + side * o.width), line);
+          final from = math.atan2(closed.y, closed.x);
+          var sweep = math.atan2(side.y, side.x) - from;
+          if (sweep > math.pi) sweep -= 2 * math.pi;
+          if (sweep < -math.pi) sweep += 2 * math.pi;
+          canvas.drawArc(Rect.fromCircle(center: s(hinge), radius: o.width * view.scale), from, sweep, false, line);
+        }
+      }
+    }
+  }
+
   void _walls(Canvas canvas) {
     final outlines = wallOutlines(c.level);
     for (final Wall w in c.level.walls) {
       final pts = [for (final p in outlines[w.id]!) view.toScreen(p)];
       final path = Path()..addPolygon(pts, true);
-      canvas.drawPath(path, Paint()..color = w.id == c.selectedId ? _accent : _wall);
+      canvas.drawPath(path, Paint()..color = w.id == c.selectedId && c.openingId == null ? _accent : _wall);
     }
     for (final w in c.level.walls) {
       final dir = (w.end - w.start).normalized;
@@ -83,7 +143,7 @@ class PlanPainter extends CustomPainter {
       }
     }
     final s = c.selected;
-    if (s != null) {
+    if (s != null && c.openingId == null) {
       for (final p in [s.start, s.end]) {
         canvas.drawCircle(view.toScreen(p), 9, Paint()..color = _accent);
         canvas.drawCircle(view.toScreen(p), 4, Paint()..color = Colors.black);
